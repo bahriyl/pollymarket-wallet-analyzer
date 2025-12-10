@@ -1,0 +1,415 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <title>Polymarket Wallet Analyzer</title>
+  <link rel="stylesheet" href="{{ url_for('static', filename='styles.css') }}" />
+</head>
+<body>
+  <div class="container">
+    <h1>Polymarket Wallet Analyzer</h1>
+
+    <div class="actions">
+      <button id="btnFetchTrades">Fetch trades (24h)</button>
+      <button id="btnAnalyzeTrades">Analyze trades</button>
+      <button id="btnAnalyzePnl">Analyze PnL</button>
+      <a id="btnExportCsv" href="/export" class="btn" download>Export CSV</a>
+      <a href="/settings" class="btn">Settings</a>
+    </div>
+
+    <div id="status" class="status"></div>
+
+    <div id="progressBarContainer" class="progress-container" style="display:none;">
+      <div id="progressBar" class="progress-bar"></div>
+    </div>
+
+    <div class="controls">
+      <input
+        type="text"
+        id="searchInput"
+        placeholder="Filter by wallet address..."
+      />
+      <span class="control-hint">Advanced filters are managed from the Settings page.</span>
+    </div>
+
+    <div class="table-wrapper">
+      <table id="walletTable">
+        <thead>
+          <tr>
+            <th data-sort="wallet">Wallet</th>
+            <th data-sort="trades_24h" title="Trades in last 24h">Trades 24h</th>
+            <th data-sort="avg_buy_size_usdc" title="Average buy size for BUY trades over the last 24h">Avg Buy Size (USDC)</th>
+            <th data-sort="avg_interval_sec" title="Average time between trades">Avg Interval (s/m)</th>
+            <th data-sort="avg_trades_per_day_30d" title="Average trades per day (based on last 30d closed positions)">Avg Trades / Day</th>
+            <th data-sort="realized_pnl_1d_usd" title="Realized PnL in the last 1 day">PnL 1D</th>
+            <th data-sort="realized_pnl_3d_usd" title="Realized PnL in the last 3 days">PnL 3D</th>
+            <th data-sort="realized_pnl_7d_usd" title="Realized PnL in the last 7 days">PnL 7D</th>
+            <th data-sort="realized_pnl_30d_usd" title="Realized PnL in the last 30 days">PnL 30D</th>
+            <th data-sort="total_pnl_all_time_usd" title="Open + closed PnL">PnL All Time</th>
+          </tr>
+        </thead>
+        <tbody>
+          <!-- rows inserted by JS -->
+        </tbody>
+      </table>
+    </div>
+  </div>
+
+<script>
+  let walletData = [];
+  let pnlStatusTimer = null;
+  let filterSettings = null;
+  let currentSort = { key: null, direction: "asc" };
+
+  const valueRules = [
+    { key: "min_avg_interval_sec", field: "avg_interval_sec", comparator: (value, threshold) => value >= threshold },
+    { key: "max_avg_trades_per_day", field: "avg_trades_per_day_30d", comparator: (value, threshold) => value <= threshold },
+    { key: "min_avg_buy_size_usdc", field: "avg_buy_size_usdc", comparator: (value, threshold) => value >= threshold },
+    { key: "min_active_days_7d", field: "active_days_7d", comparator: (value, threshold) => value >= threshold },
+    { key: "min_active_days_30d", field: "active_days_30d", comparator: (value, threshold) => value >= threshold },
+    { key: "min_total_volume_30d_usd", field: "total_volume_30d_usd", comparator: (value, threshold) => value >= threshold },
+    { key: "min_distinct_markets_30d", field: "distinct_markets_30d", comparator: (value, threshold) => value >= threshold },
+    { key: "min_pnl_to_volume_ratio", field: "pnl_30d_to_volume_ratio", comparator: (value, threshold) => value >= threshold },
+    { key: "min_profitable_markets_30d", field: "profitable_markets_30d", comparator: (value, threshold) => value >= threshold },
+  ];
+
+  const rangeRules = [
+    { key: "trades_24h_range", field: "trades_24h" },
+    { key: "avg_buy_size_usdc_range", field: "avg_buy_size_usdc" },
+    { key: "avg_interval_sec_range", field: "avg_interval_sec" },
+    { key: "avg_trades_per_day_range", field: "avg_trades_per_day_30d" },
+    { key: "pnl_1d_usd_range", field: "realized_pnl_1d_usd" },
+    { key: "pnl_3d_usd_range", field: "realized_pnl_3d_usd" },
+    { key: "pnl_7d_usd_range", field: "realized_pnl_7d_usd" },
+    { key: "pnl_30d_usd_range", field: "realized_pnl_30d_usd" },
+    { key: "pnl_all_time_usd_range", field: "total_pnl_all_time_usd" },
+  ];
+
+  async function loadData() {
+    const res = await fetch("/data");
+    if (!res.ok) {
+      console.error("Failed to load /data");
+      return [];
+    }
+    return await res.json();
+  }
+
+  async function loadFilterSettings() {
+    try {
+      const res = await fetch("/api/filter-settings");
+      if (!res.ok) {
+        console.error("Failed to load filter settings");
+        return null;
+      }
+      return await res.json();
+    } catch (err) {
+      console.error("Error loading filter settings", err);
+      return null;
+    }
+  }
+
+  function formatNumber(num, decimals = 2) {
+    if (num === null || num === undefined || num === "") return "";
+    const value = Number(num);
+    if (!Number.isFinite(value)) return "";
+    return value.toFixed(decimals);
+  }
+
+  function formatUsd(num, decimals = 2) {
+    if (num === null || num === undefined || num === "") return "";
+    const value = Number(num);
+    if (!Number.isFinite(value)) return "";
+    return value.toLocaleString(undefined, {
+      minimumFractionDigits: decimals,
+      maximumFractionDigits: decimals,
+    });
+  }
+
+  function formatInterval(seconds) {
+    if (seconds === null || seconds === undefined || seconds === "") return "";
+    const value = Number(seconds);
+    if (!Number.isFinite(value) || value <= 0) return "";
+    if (value >= 120) {
+      return (value / 60).toFixed(1) + " m";
+    }
+    if (value >= 60) {
+      return (value / 60).toFixed(2) + " m";
+    }
+    return value.toFixed(1) + " s";
+  }
+
+  function renderTable(data) {
+    const tbody = document.querySelector("#walletTable tbody");
+    tbody.innerHTML = "";
+
+    const searchValue = document
+      .getElementById("searchInput")
+      .value.trim()
+      .toLowerCase();
+
+    let rows = data.filter((row) => {
+      if (searchValue && !row.wallet.toLowerCase().includes(searchValue)) {
+        return false;
+      }
+      return passesConfiguredFilters(row);
+    });
+
+    if (currentSort.key) {
+      rows = rows.slice().sort((a, b) => compareByKey(a, b, currentSort.key, currentSort.direction));
+    }
+
+    rows.forEach((row) => {
+      const tr = document.createElement("tr");
+      if (row.is_bot_like) {
+        tr.classList.add("bot-like");
+      }
+
+      tr.innerHTML = `
+        <td class="wallet-cell">${row.wallet}</td>
+        <td>${row.trades_24h}</td>
+        <td>${formatNumber(row.avg_buy_size_usdc, 2)}</td>
+        <td>${formatInterval(row.avg_interval_sec)}</td>
+        <td>${formatNumber(row.avg_trades_per_day_30d, 2)}</td>
+        <td>${formatUsd(row.realized_pnl_1d_usd, 2)}</td>
+        <td>${formatUsd(row.realized_pnl_3d_usd, 2)}</td>
+        <td>${formatUsd(row.realized_pnl_7d_usd, 2)}</td>
+        <td>${formatUsd(row.realized_pnl_30d_usd, 2)}</td>
+        <td>${formatUsd(row.total_pnl_all_time_usd, 2)}</td>
+      `;
+
+      tbody.appendChild(tr);
+    });
+  }
+
+  function passesConfiguredFilters(row) {
+    if (!filterSettings) return true;
+
+    const valuePass = valueRules.every((rule) => {
+      const config = filterSettings[rule.key];
+      if (!config || !config.enabled) {
+        return true;
+      }
+      const value = Number(row[rule.field] || 0);
+      if (!Number.isFinite(value)) return false;
+      return rule.comparator(value, Number(config.value));
+    });
+
+    if (!valuePass) return false;
+
+    return rangeRules.every((rule) => {
+      const config = filterSettings[rule.key];
+      if (!config || !config.enabled) return true;
+      const value = Number(row[rule.field]);
+      if (!Number.isFinite(value)) return false;
+      const minOk = config.min === null || config.min === undefined || value >= Number(config.min);
+      const maxOk = config.max === null || config.max === undefined || value <= Number(config.max);
+      return minOk && maxOk;
+    });
+  }
+
+  function compareByKey(a, b, key, direction) {
+    const dir = direction === "desc" ? -1 : 1;
+    const va = a[key];
+    const vb = b[key];
+    const na = Number(va);
+    const nb = Number(vb);
+    if (Number.isFinite(na) && Number.isFinite(nb)) {
+      if (na === nb) return 0;
+      return na > nb ? dir : -dir;
+    }
+    const sa = String(va || "").toLowerCase();
+    const sb = String(vb || "").toLowerCase();
+    if (sa === sb) return 0;
+    return sa > sb ? dir : -dir;
+  }
+
+  function attachSortHandlers() {
+    document.querySelectorAll("#walletTable th[data-sort]").forEach((th) => {
+      th.addEventListener("click", () => {
+        const key = th.getAttribute("data-sort");
+        if (currentSort.key === key) {
+          currentSort.direction = currentSort.direction === "asc" ? "desc" : "asc";
+        } else {
+          currentSort = { key, direction: "asc" };
+        }
+        updateSortIndicators();
+        renderTable(walletData);
+      });
+    });
+  }
+
+  function updateSortIndicators() {
+    document.querySelectorAll("#walletTable th[data-sort]").forEach((th) => {
+      const key = th.getAttribute("data-sort");
+      th.classList.remove("sort-asc", "sort-desc");
+      if (currentSort.key === key) {
+        th.classList.add(currentSort.direction === "asc" ? "sort-asc" : "sort-desc");
+      }
+    });
+  }
+
+  async function runAction(endpoint, label) {
+    // Used for: Fetch trades, Analyze trades
+    const statusEl = document.getElementById("status");
+    const btnFetch = document.getElementById("btnFetchTrades");
+    const btnAnalyzeTrades = document.getElementById("btnAnalyzeTrades");
+
+    [btnFetch, btnAnalyzeTrades].forEach((btn) => {
+      btn.disabled = true;
+    });
+    statusEl.textContent = "Running: " + label + "...";
+
+    try {
+      const res = await fetch(endpoint, { method: "POST" });
+      let data;
+      try {
+        data = await res.json();
+      } catch (e) {
+        data = null;
+      }
+
+      if (!res.ok) {
+        const msg = (data && data.message) || res.statusText;
+        statusEl.textContent = "Error: " + msg;
+      } else {
+        statusEl.textContent =
+          (data && data.message) || label + " completed";
+
+        walletData = await loadData();
+        renderTable(walletData);
+      }
+    } catch (err) {
+      statusEl.textContent = "Error: " + err;
+    } finally {
+      [btnFetch, btnAnalyzeTrades].forEach((btn) => {
+        btn.disabled = false;
+      });
+    }
+  }
+
+  function startPnlProgressPolling() {
+    const statusEl = document.getElementById("status");
+    const barContainer = document.getElementById("progressBarContainer");
+    const bar = document.getElementById("progressBar");
+    const btnFetch = document.getElementById("btnFetchTrades");
+    const btnAnalyzeTrades = document.getElementById("btnAnalyzeTrades");
+    const btnAnalyzePnl = document.getElementById("btnAnalyzePnl");
+
+    barContainer.style.display = "block";
+    bar.style.width = "0%";
+
+    [btnFetch, btnAnalyzeTrades, btnAnalyzePnl].forEach((btn) => {
+      btn.disabled = true;
+    });
+
+    if (pnlStatusTimer) {
+      clearInterval(pnlStatusTimer);
+    }
+
+    pnlStatusTimer = setInterval(async () => {
+      try {
+        const res = await fetch("/status/analyze-pnl");
+        if (!res.ok) return;
+        const data = await res.json();
+
+        const percent = data.percent || 0;
+        bar.style.width = percent + "%";
+
+        if (data.message) {
+          statusEl.textContent = data.message + ` (${percent.toFixed(1)}%)`;
+        } else {
+          statusEl.textContent = `Analyzing PnL... (${percent.toFixed(1)}%)`;
+        }
+
+        if (!data.running) {
+          clearInterval(pnlStatusTimer);
+          pnlStatusTimer = null;
+
+          [btnFetch, btnAnalyzeTrades, btnAnalyzePnl].forEach((btn) => {
+            btn.disabled = false;
+          });
+
+          if (data.last_error) {
+            statusEl.textContent = "Error: " + data.last_error;
+          } else {
+            statusEl.textContent = data.message || "PnL analysis finished.";
+          }
+
+          // Refresh data after the job is done
+          walletData = await loadData();
+          renderTable(walletData);
+
+          // Hide bar after short delay
+          setTimeout(() => {
+            barContainer.style.display = "none";
+          }, 1500);
+        }
+      } catch (e) {
+        console.error("Error polling PnL status", e);
+      }
+    }, 1000);
+  }
+
+  async function startPnlAnalysis() {
+    const statusEl = document.getElementById("status");
+    const btnAnalyzePnl = document.getElementById("btnAnalyzePnl");
+
+    btnAnalyzePnl.disabled = true;
+    statusEl.textContent = "Starting PnL analysis...";
+
+    try {
+      const res = await fetch("/run/analyze-pnl", { method: "POST" });
+      let data;
+      try {
+        data = await res.json();
+      } catch (e) {
+        data = null;
+      }
+
+      if (!res.ok) {
+        const msg = (data && data.message) || res.statusText;
+        statusEl.textContent = "Error: " + msg;
+        btnAnalyzePnl.disabled = false;
+        return;
+      }
+
+      statusEl.textContent =
+        (data && data.message) || "PnL analysis started.";
+      startPnlProgressPolling();
+    } catch (err) {
+      statusEl.textContent = "Error: " + err;
+      btnAnalyzePnl.disabled = false;
+    }
+  }
+
+  (async function init() {
+    filterSettings = await loadFilterSettings();
+    walletData = await loadData();
+    renderTable(walletData);
+
+    document
+      .getElementById("searchInput")
+      .addEventListener("input", () => renderTable(walletData));
+
+    document
+      .getElementById("btnFetchTrades")
+      .addEventListener("click", () =>
+        runAction("/run/fetch-trades", "Fetch trades")
+      );
+
+    document
+      .getElementById("btnAnalyzeTrades")
+      .addEventListener("click", () =>
+        runAction("/run/analyze-trades", "Analyze trades")
+      );
+
+    document
+      .getElementById("btnAnalyzePnl")
+      .addEventListener("click", () => startPnlAnalysis());
+
+    attachSortHandlers();
+    updateSortIndicators();
+  })();
+</script>
+</body>
+</html>

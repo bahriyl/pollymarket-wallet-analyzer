@@ -1,0 +1,371 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <title>Filter Settings - Polymarket Wallet Analyzer</title>
+  <link rel="stylesheet" href="{{ url_for('static', filename='styles.css') }}" />
+</head>
+<body>
+  <div class="container">
+    <h1>Filter Settings</h1>
+
+    <div class="actions">
+      <a href="/" class="btn">&larr; Back to dashboard</a>
+    </div>
+
+    <div id="settingsStatus" class="status"></div>
+
+    <form id="settingsForm" class="settings-grid">
+      <div class="setting-row">
+        <div class="setting-info">
+          <label for="min_avg_interval_sec_value">Minimum average time between trades (seconds)</label>
+          <p class="setting-description">Only wallets with average trade interval equal or above this threshold are shown.</p>
+        </div>
+        <div class="setting-controls">
+          <label class="setting-toggle">
+            <input type="checkbox" id="min_avg_interval_sec_enabled" /> Enable
+          </label>
+          <input type="number" id="min_avg_interval_sec_value" min="0" step="1" />
+        </div>
+      </div>
+
+      <div class="setting-row">
+        <div class="setting-info">
+          <label for="max_avg_trades_per_day_value">Maximum average trades per day</label>
+          <p class="setting-description">Filters out wallets whose average closed trades per day over the last 30 days exceed this value.</p>
+        </div>
+        <div class="setting-controls">
+          <label class="setting-toggle">
+            <input type="checkbox" id="max_avg_trades_per_day_enabled" /> Enable
+          </label>
+          <input type="number" id="max_avg_trades_per_day_value" min="0" step="0.1" />
+        </div>
+      </div>
+
+      <div class="setting-row">
+        <div class="setting-info">
+          <label for="min_avg_buy_size_usdc_value">Minimum average trade size (USDC)</label>
+          <p class="setting-description">Requires the 24h average BUY size to be at least this value.</p>
+        </div>
+        <div class="setting-controls">
+          <label class="setting-toggle">
+            <input type="checkbox" id="min_avg_buy_size_usdc_enabled" /> Enable
+          </label>
+          <input type="number" id="min_avg_buy_size_usdc_value" min="0" step="1" />
+        </div>
+      </div>
+
+      <div class="setting-row">
+        <div class="setting-info">
+          <label for="min_active_days_7d_value">Minimum active days (last 7d)</label>
+          <p class="setting-description">Wallet must have closed positions across at least this many distinct days in the last 7.</p>
+        </div>
+        <div class="setting-controls">
+          <label class="setting-toggle">
+            <input type="checkbox" id="min_active_days_7d_enabled" /> Enable
+          </label>
+          <input type="number" id="min_active_days_7d_value" min="0" step="1" />
+        </div>
+      </div>
+
+      <div class="setting-row">
+        <div class="setting-info">
+          <label for="min_active_days_30d_value">Minimum active days (last 30d)</label>
+          <p class="setting-description">Requires consistent closed-position activity in the last 30 days.</p>
+        </div>
+        <div class="setting-controls">
+          <label class="setting-toggle">
+            <input type="checkbox" id="min_active_days_30d_enabled" /> Enable
+          </label>
+          <input type="number" id="min_active_days_30d_value" min="0" step="1" />
+        </div>
+      </div>
+
+      <div class="setting-row">
+        <div class="setting-info">
+          <label for="min_total_volume_30d_usd_value">Minimum total volume traded (30d, USDC)</label>
+          <p class="setting-description">Only show wallets whose last-30-day volume meets or exceeds this amount.</p>
+        </div>
+        <div class="setting-controls">
+          <label class="setting-toggle">
+            <input type="checkbox" id="min_total_volume_30d_usd_enabled" /> Enable
+          </label>
+          <input type="number" id="min_total_volume_30d_usd_value" min="0" step="10" />
+        </div>
+      </div>
+
+      <div class="setting-row">
+        <div class="setting-info">
+          <label for="min_distinct_markets_30d_value">Minimum distinct markets traded (30d)</label>
+          <p class="setting-description">Filters for wallets spreading activity across multiple markets.</p>
+        </div>
+        <div class="setting-controls">
+          <label class="setting-toggle">
+            <input type="checkbox" id="min_distinct_markets_30d_enabled" /> Enable
+          </label>
+          <input type="number" id="min_distinct_markets_30d_value" min="0" step="1" />
+        </div>
+      </div>
+
+      <div class="setting-row">
+        <div class="setting-info">
+          <label for="min_pnl_to_volume_ratio_value">PnL-to-volume ratio threshold</label>
+          <p class="setting-description">Requires realized PnL / volume over the last 30 days to be at least this ratio.</p>
+        </div>
+        <div class="setting-controls">
+          <label class="setting-toggle">
+            <input type="checkbox" id="min_pnl_to_volume_ratio_enabled" /> Enable
+          </label>
+          <input type="number" id="min_pnl_to_volume_ratio_value" step="0.01" />
+        </div>
+      </div>
+
+      <div class="setting-row">
+        <div class="setting-info">
+          <label for="min_profitable_markets_30d_value">Minimum closed profitable markets (30d)</label>
+          <p class="setting-description">Wallet must have at least this many profitable markets in the last 30 days.</p>
+        </div>
+        <div class="setting-controls">
+          <label class="setting-toggle">
+          <input type="checkbox" id="min_profitable_markets_30d_enabled" /> Enable
+          </label>
+          <input type="number" id="min_profitable_markets_30d_value" min="0" step="1" />
+        </div>
+      </div>
+
+      <hr />
+
+      <h2>Range filters (min / max)</h2>
+
+      <div class="setting-row">
+        <div class="setting-info">
+          <label>Trades in last 24h (range)</label>
+          <p class="setting-description">Include only wallets whose 24h trade count falls within this range.</p>
+        </div>
+        <div class="setting-controls range-controls">
+          <label class="setting-toggle">
+            <input type="checkbox" id="trades_24h_range_enabled" /> Enable
+          </label>
+          <input type="number" id="trades_24h_range_min" min="0" step="1" placeholder="Min" />
+          <input type="number" id="trades_24h_range_max" min="0" step="1" placeholder="Max" />
+        </div>
+      </div>
+
+      <div class="setting-row">
+        <div class="setting-info">
+          <label>Average buy size (USDC) range</label>
+          <p class="setting-description">Filters by average BUY size over the last 24h.</p>
+        </div>
+        <div class="setting-controls range-controls">
+          <label class="setting-toggle">
+            <input type="checkbox" id="avg_buy_size_usdc_range_enabled" /> Enable
+          </label>
+          <input type="number" id="avg_buy_size_usdc_range_min" min="0" step="0.01" placeholder="Min" />
+          <input type="number" id="avg_buy_size_usdc_range_max" min="0" step="0.01" placeholder="Max" />
+        </div>
+      </div>
+
+      <div class="setting-row">
+        <div class="setting-info">
+          <label>Average time between trades (seconds) range</label>
+          <p class="setting-description">Keeps wallets whose average interval is within these bounds.</p>
+        </div>
+        <div class="setting-controls range-controls">
+          <label class="setting-toggle">
+            <input type="checkbox" id="avg_interval_sec_range_enabled" /> Enable
+          </label>
+          <input type="number" id="avg_interval_sec_range_min" min="0" step="1" placeholder="Min" />
+          <input type="number" id="avg_interval_sec_range_max" min="0" step="1" placeholder="Max" />
+        </div>
+      </div>
+
+      <div class="setting-row">
+        <div class="setting-info">
+          <label>Average trades per day (30d) range</label>
+          <p class="setting-description">Keeps wallets whose average trades/day over 30d is within these bounds.</p>
+        </div>
+        <div class="setting-controls range-controls">
+          <label class="setting-toggle">
+            <input type="checkbox" id="avg_trades_per_day_range_enabled" /> Enable
+          </label>
+          <input type="number" id="avg_trades_per_day_range_min" min="0" step="0.1" placeholder="Min" />
+          <input type="number" id="avg_trades_per_day_range_max" min="0" step="0.1" placeholder="Max" />
+        </div>
+      </div>
+
+      <div class="setting-row">
+        <div class="setting-info">
+          <label>PnL ranges</label>
+          <p class="setting-description">Set min / max realized PnL for each window.</p>
+        </div>
+        <div class="setting-controls pnl-ranges">
+          <div class="pnl-range">
+            <label class="setting-toggle">
+              <input type="checkbox" id="pnl_1d_usd_range_enabled" /> 1D
+            </label>
+            <input type="number" id="pnl_1d_usd_range_min" step="0.01" placeholder="Min" />
+            <input type="number" id="pnl_1d_usd_range_max" step="0.01" placeholder="Max" />
+          </div>
+          <div class="pnl-range">
+            <label class="setting-toggle">
+              <input type="checkbox" id="pnl_3d_usd_range_enabled" /> 3D
+            </label>
+            <input type="number" id="pnl_3d_usd_range_min" step="0.01" placeholder="Min" />
+            <input type="number" id="pnl_3d_usd_range_max" step="0.01" placeholder="Max" />
+          </div>
+          <div class="pnl-range">
+            <label class="setting-toggle">
+              <input type="checkbox" id="pnl_7d_usd_range_enabled" /> 7D
+            </label>
+            <input type="number" id="pnl_7d_usd_range_min" step="0.01" placeholder="Min" />
+            <input type="number" id="pnl_7d_usd_range_max" step="0.01" placeholder="Max" />
+          </div>
+          <div class="pnl-range">
+            <label class="setting-toggle">
+              <input type="checkbox" id="pnl_30d_usd_range_enabled" /> 30D
+            </label>
+            <input type="number" id="pnl_30d_usd_range_min" step="0.01" placeholder="Min" />
+            <input type="number" id="pnl_30d_usd_range_max" step="0.01" placeholder="Max" />
+          </div>
+          <div class="pnl-range">
+            <label class="setting-toggle">
+              <input type="checkbox" id="pnl_all_time_usd_range_enabled" /> All time
+            </label>
+            <input type="number" id="pnl_all_time_usd_range_min" step="0.01" placeholder="Min" />
+            <input type="number" id="pnl_all_time_usd_range_max" step="0.01" placeholder="Max" />
+          </div>
+        </div>
+      </div>
+
+      <div class="form-actions">
+        <button type="submit">Save settings</button>
+      </div>
+    </form>
+  </div>
+
+  <script>
+    const valueSettingKeys = [
+      "min_avg_interval_sec",
+      "max_avg_trades_per_day",
+      "min_avg_buy_size_usdc",
+      "min_active_days_7d",
+      "min_active_days_30d",
+      "min_total_volume_30d_usd",
+      "min_distinct_markets_30d",
+      "min_pnl_to_volume_ratio",
+      "min_profitable_markets_30d",
+    ];
+
+    const rangeSettingKeys = [
+      "trades_24h_range",
+      "avg_buy_size_usdc_range",
+      "avg_interval_sec_range",
+      "avg_trades_per_day_range",
+      "pnl_1d_usd_range",
+      "pnl_3d_usd_range",
+      "pnl_7d_usd_range",
+      "pnl_30d_usd_range",
+      "pnl_all_time_usd_range",
+    ];
+
+    async function fetchSettings() {
+      const res = await fetch("/api/filter-settings");
+      if (!res.ok) throw new Error("Failed to load settings");
+      return await res.json();
+    }
+
+    function applySettings(settings) {
+      valueSettingKeys.forEach((key) => {
+        const checkbox = document.getElementById(`${key}_enabled`);
+        const input = document.getElementById(`${key}_value`);
+        if (!checkbox || !input) return;
+        const config = settings && settings[key] ? settings[key] : { enabled: false, value: "" };
+        checkbox.checked = Boolean(config.enabled);
+        if (config.value !== undefined && config.value !== null) {
+          input.value = config.value;
+        } else {
+          input.value = "";
+        }
+      });
+
+      rangeSettingKeys.forEach((key) => {
+        const checkbox = document.getElementById(`${key}_enabled`);
+        const minInput = document.getElementById(`${key}_min`);
+        const maxInput = document.getElementById(`${key}_max`);
+        if (!checkbox || !minInput || !maxInput) return;
+        const config = settings && settings[key] ? settings[key] : { enabled: false, min: null, max: null };
+        checkbox.checked = Boolean(config.enabled);
+        minInput.value = config.min !== null && config.min !== undefined ? config.min : "";
+        maxInput.value = config.max !== null && config.max !== undefined ? config.max : "";
+      });
+    }
+
+    function gatherSettingsFromForm() {
+      const payload = {};
+      valueSettingKeys.forEach((key) => {
+        const checkbox = document.getElementById(`${key}_enabled`);
+        const input = document.getElementById(`${key}_value`);
+        if (!checkbox || !input) return;
+        const rawValue = input.value;
+        payload[key] = {
+          enabled: checkbox.checked,
+          value: rawValue === "" ? null : Number(rawValue),
+        };
+      });
+
+      rangeSettingKeys.forEach((key) => {
+        const checkbox = document.getElementById(`${key}_enabled`);
+        const minInput = document.getElementById(`${key}_min`);
+        const maxInput = document.getElementById(`${key}_max`);
+        if (!checkbox || !minInput || !maxInput) return;
+        const rawMin = minInput.value;
+        const rawMax = maxInput.value;
+        payload[key] = {
+          enabled: checkbox.checked,
+          min: rawMin === "" ? null : Number(rawMin),
+          max: rawMax === "" ? null : Number(rawMax),
+        };
+      });
+      return payload;
+    }
+
+    async function initSettingsPage() {
+      const statusEl = document.getElementById("settingsStatus");
+      try {
+        const settings = await fetchSettings();
+        applySettings(settings);
+        statusEl.textContent = "";
+      } catch (err) {
+        statusEl.textContent = err.message;
+      }
+
+      const form = document.getElementById("settingsForm");
+      form.addEventListener("submit", async (event) => {
+        event.preventDefault();
+        statusEl.textContent = "Saving...";
+        form.querySelector("button[type='submit']").disabled = true;
+        try {
+          const payload = gatherSettingsFromForm();
+          const res = await fetch("/api/filter-settings", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify(payload),
+          });
+          if (!res.ok) {
+            throw new Error("Failed to save settings");
+          }
+          const data = await res.json();
+          applySettings(data.settings || {});
+          statusEl.textContent = "Settings saved.";
+        } catch (err) {
+          statusEl.textContent = err.message || "Failed to save settings.";
+        } finally {
+          form.querySelector("button[type='submit']").disabled = false;
+        }
+      });
+    }
+
+    initSettingsPage();
+  </script>
+</body>
+</html>
