@@ -188,6 +188,30 @@ python fetch_trades.py --purge-only --retention-hours 24
 
 When you click **Fetch trades (24h)** in the dashboard (or run `python fetch_trades.py` manually), it will read from the local cache first and only fall back to the API if the cache is empty.
 
+### Remote collector (DigitalOcean or other)
+
+If you run the collector on a remote box and want your local app to use its cache:
+
+1. On the remote host, keep the collector running as above.
+2. Start a tiny API that serves cached trades:
+
+   ```bash
+   source venv/bin/activate
+   python trade_api_server.py  # listens on 0.0.0.0:5001 by default
+   ```
+
+   It exposes `GET /trades?hours=24` (JSON list) and `GET /health`.
+
+3. On your local machine, point the app to that endpoint:
+
+   ```bash
+   export REMOTE_TRADES_URL="http://<droplet-ip>:5001/trades"
+   # optional: REMOTE_TRADES_TOKEN can be set if you add auth in front of it
+   python app.py
+   ```
+
+With `REMOTE_TRADES_URL` set, **Fetch trades (24h)** will pull from the remote collector first, then fall back to the local cache/API if unreachable.
+
 ---
 
 ## 5. Stopping the app

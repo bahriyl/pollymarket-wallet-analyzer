@@ -1,7 +1,8 @@
 import argparse
 import json
+import os
 import time
-from typing import Dict, List, Optional, Set
+from typing import Dict, List, Optional, Set, Union
 
 import requests
 
@@ -15,6 +16,8 @@ from trade_cache import (
 
 TRADES_URL = "https://data-api.polymarket.com/trades"
 DEFAULT_PAGE_LIMIT = 500
+REMOTE_TRADES_URL = os.environ.get("REMOTE_TRADES_URL")
+REMOTE_TRADES_TOKEN = os.environ.get("REMOTE_TRADES_TOKEN")
 
 
 def _fetch_api_page(offset: int, limit: int) -> List[Dict]:
@@ -23,6 +26,37 @@ def _fetch_api_page(offset: int, limit: int) -> List[Dict]:
     resp.raise_for_status()
     trades = resp.json()
     return trades if isinstance(trades, list) else []
+
+
+def _fetch_remote_trades(hours: int) -> Optional[List[Dict]]:
+    """
+    If REMOTE_TRADES_URL is set, fetch trades JSON from a remote collector.
+    Accepts either a plain list or {"trades": [...]} payloads.
+    """
+    if not REMOTE_TRADES_URL:
+        return None
+    headers = {}
+    if REMOTE_TRADES_TOKEN:
+        headers["Authorization"] = f"Bearer {REMOTE_TRADES_TOKEN}"
+    try:
+        resp = requests.get(
+            REMOTE_TRADES_URL,
+            params={"hours": hours},
+            headers=headers,
+            timeout=15,
+        )
+        resp.raise_for_status()
+        data: Union[List, Dict] = resp.json()
+        if isinstance(data, list):
+            return data
+        if isinstance(data, dict):
+            trades = data.get("trades")
+            if isinstance(trades, list):
+                return trades
+        print("[remote] Unexpected response format; falling back to local cache.")
+    except Exception as exc:
+        print(f"[remote] Failed to fetch trades: {exc}")
+    return None
 
 
 def fetch_trades_last_24h(
@@ -34,7 +68,7 @@ def fetch_trades_last_24h(
     """
     Fetch trades for the last `hours` hours.
 
-    - Tries the local cache first (populated by the collector loop).
+    - Tries remote collector (if REMOTE_TRADES_URL is set), then local cache.
     - Falls back to the API if cache is empty, then seeds the cache.
 
     Pages through results in newest → oldest order and stops as soon
@@ -42,6 +76,11 @@ def fetch_trades_last_24h(
     """
 
     if use_cache:
+        remote_trades = _fetch_remote_trades(hours)
+        if remote_trades:
+            print(f"Loaded {len(remote_trades)} trades from remote (last {hours}h).")
+            return remote_trades
+
         cached = load_recent_trades(hours=hours, db_path=TRADE_CACHE_DB)
         if cached:
             print(f"Loaded {len(cached)} trades from cache (last {hours}h).")
