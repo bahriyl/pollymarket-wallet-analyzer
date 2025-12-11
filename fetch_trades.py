@@ -16,7 +16,7 @@ from trade_cache import (
 
 TRADES_URL = "https://data-api.polymarket.com/trades"
 DEFAULT_PAGE_LIMIT = 500
-REMOTE_TRADES_URL = os.environ.get("REMOTE_TRADES_URL")
+REMOTE_TRADES_URL = os.environ.get("REMOTE_TRADES_URL", "http://207.154.196.166:5001/trades")
 REMOTE_TRADES_TOKEN = os.environ.get("REMOTE_TRADES_TOKEN")
 
 
@@ -28,7 +28,7 @@ def _fetch_api_page(offset: int, limit: int) -> List[Dict]:
     return trades if isinstance(trades, list) else []
 
 
-def _fetch_remote_trades(hours: int) -> Optional[List[Dict]]:
+def _fetch_remote_trades(hours: int, page_size: int = 5000, max_pages: int = 500) -> Optional[List[Dict]]:
     """
     If REMOTE_TRADES_URL is set, fetch trades JSON from a remote collector.
     Accepts either a plain list or {"trades": [...]} payloads.
@@ -39,21 +39,32 @@ def _fetch_remote_trades(hours: int) -> Optional[List[Dict]]:
     if REMOTE_TRADES_TOKEN:
         headers["Authorization"] = f"Bearer {REMOTE_TRADES_TOKEN}"
     try:
-        resp = requests.get(
-            REMOTE_TRADES_URL,
-            params={"hours": hours},
-            headers=headers,
-            timeout=15,
-        )
-        resp.raise_for_status()
-        data: Union[List, Dict] = resp.json()
-        if isinstance(data, list):
-            return data
-        if isinstance(data, dict):
-            trades = data.get("trades")
-            if isinstance(trades, list):
-                return trades
-        print("[remote] Unexpected response format; falling back to local cache.")
+        all_trades: List[Dict] = []
+        page = 0
+        while page < max_pages:
+            params = {"hours": hours, "limit": page_size, "offset": page * page_size}
+            resp = requests.get(REMOTE_TRADES_URL, params=params, headers=headers, timeout=30)
+            resp.raise_for_status()
+            data: Union[List, Dict] = resp.json()
+            if isinstance(data, dict):
+                trades = data.get("trades")
+                batch = trades if isinstance(trades, list) else []
+            elif isinstance(data, list):
+                batch = data
+            else:
+                batch = []
+
+            if not batch:
+                break
+
+            all_trades.extend(batch)
+            if len(batch) < page_size:
+                break
+            page += 1
+
+        if all_trades:
+            return all_trades
+        print("[remote] No trades returned; falling back to local cache.")
     except Exception as exc:
         print(f"[remote] Failed to fetch trades: {exc}")
     return None
