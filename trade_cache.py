@@ -92,6 +92,42 @@ def load_recent_trades(
     return [json.loads(r[0]) for r in rows]
 
 
+def count_recent_trades(
+    hours: int = 24,
+    *,
+    db_path: Path = DB_PATH,
+) -> int:
+    cutoff = int(time.time()) - hours * 3600
+    with sqlite3.connect(db_path) as conn:
+        _ensure_db(conn)
+        row = conn.execute(
+            "SELECT COUNT(*) FROM trades WHERE timestamp >= ?",
+            (cutoff,),
+        ).fetchone()
+    return int(row[0]) if row and row[0] is not None else 0
+
+
+def load_recent_trades_page(
+    hours: int = 24,
+    *,
+    limit: int = 5000,
+    offset: int = 0,
+    db_path: Path = DB_PATH,
+) -> List[Dict]:
+    """
+    Fetch a single page of recent trades for pagination use cases.
+    """
+    cutoff = int(time.time()) - hours * 3600
+    with sqlite3.connect(db_path) as conn:
+        _ensure_db(conn)
+        rows = conn.execute(
+            "SELECT raw_json FROM trades WHERE timestamp >= ? "
+            "ORDER BY timestamp DESC LIMIT ? OFFSET ?",
+            (cutoff, limit, offset),
+        ).fetchall()
+    return [json.loads(r[0]) for r in rows]
+
+
 def purge_old_trades(hours: int = 24, *, db_path: Path = DB_PATH) -> int:
     """
     Delete trades older than `hours` hours. Returns count removed.

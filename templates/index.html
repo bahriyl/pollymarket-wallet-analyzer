@@ -19,8 +19,12 @@
 
     <div id="status" class="status"></div>
 
-    <div id="progressBarContainer" class="progress-container" style="display:none;">
-      <div id="progressBar" class="progress-bar"></div>
+    <div id="fetchProgressBarContainer" class="progress-container" style="display:none;">
+      <div id="fetchProgressBar" class="progress-bar"></div>
+    </div>
+
+    <div id="pnlProgressBarContainer" class="progress-container" style="display:none;">
+      <div id="pnlProgressBar" class="progress-bar"></div>
     </div>
 
     <div class="controls">
@@ -58,6 +62,7 @@
 <script>
   let walletData = [];
   let pnlStatusTimer = null;
+  let fetchStatusTimer = null;
   let filterSettings = null;
   let currentSort = { key: null, direction: "asc" };
 
@@ -249,12 +254,11 @@
   }
 
   async function runAction(endpoint, label) {
-    // Used for: Fetch trades, Analyze trades
+    // Used for: Analyze trades (sync)
     const statusEl = document.getElementById("status");
-    const btnFetch = document.getElementById("btnFetchTrades");
     const btnAnalyzeTrades = document.getElementById("btnAnalyzeTrades");
 
-    [btnFetch, btnAnalyzeTrades].forEach((btn) => {
+    [btnAnalyzeTrades].forEach((btn) => {
       btn.disabled = true;
     });
     statusEl.textContent = "Running: " + label + "...";
@@ -281,7 +285,7 @@
     } catch (err) {
       statusEl.textContent = "Error: " + err;
     } finally {
-      [btnFetch, btnAnalyzeTrades].forEach((btn) => {
+      [btnAnalyzeTrades].forEach((btn) => {
         btn.disabled = false;
       });
     }
@@ -289,8 +293,8 @@
 
   function startPnlProgressPolling() {
     const statusEl = document.getElementById("status");
-    const barContainer = document.getElementById("progressBarContainer");
-    const bar = document.getElementById("progressBar");
+    const barContainer = document.getElementById("pnlProgressBarContainer");
+    const bar = document.getElementById("pnlProgressBar");
     const btnFetch = document.getElementById("btnFetchTrades");
     const btnAnalyzeTrades = document.getElementById("btnAnalyzeTrades");
     const btnAnalyzePnl = document.getElementById("btnAnalyzePnl");
@@ -393,9 +397,7 @@
 
     document
       .getElementById("btnFetchTrades")
-      .addEventListener("click", () =>
-        runAction("/run/fetch-trades", "Fetch trades")
-      );
+      .addEventListener("click", () => startFetchTrades());
 
     document
       .getElementById("btnAnalyzeTrades")
@@ -410,6 +412,100 @@
     attachSortHandlers();
     updateSortIndicators();
   })();
+
+  async function startFetchTrades() {
+    const statusEl = document.getElementById("status");
+    const btnFetch = document.getElementById("btnFetchTrades");
+    const btnAnalyzeTrades = document.getElementById("btnAnalyzeTrades");
+    btnFetch.disabled = true;
+    btnAnalyzeTrades.disabled = true;
+    statusEl.textContent = "Starting fetch...";
+
+    try {
+      const res = await fetch("/run/fetch-trades", { method: "POST" });
+      let data = null;
+      try {
+        data = await res.json();
+      } catch (e) {
+        /* ignore */
+      }
+      if (!res.ok) {
+        const msg = (data && data.message) || res.statusText;
+        statusEl.textContent = "Error: " + msg;
+        btnFetch.disabled = false;
+        btnAnalyzeTrades.disabled = false;
+        return;
+      }
+      statusEl.textContent = (data && data.message) || "Fetch started.";
+      startFetchProgressPolling();
+    } catch (err) {
+      statusEl.textContent = "Error: " + err;
+      btnFetch.disabled = false;
+      btnAnalyzeTrades.disabled = false;
+    }
+  }
+
+  function startFetchProgressPolling() {
+    const statusEl = document.getElementById("status");
+    const barContainer = document.getElementById("fetchProgressBarContainer");
+    const bar = document.getElementById("fetchProgressBar");
+    const btnFetch = document.getElementById("btnFetchTrades");
+    const btnAnalyzeTrades = document.getElementById("btnAnalyzeTrades");
+
+    barContainer.style.display = "block";
+    bar.style.width = "0%";
+
+    [btnFetch, btnAnalyzeTrades].forEach((btn) => {
+      btn.disabled = true;
+    });
+
+    if (fetchStatusTimer) {
+      clearInterval(fetchStatusTimer);
+    }
+
+    fetchStatusTimer = setInterval(async () => {
+      try {
+        const res = await fetch("/status/fetch-trades");
+        if (!res.ok) return;
+        const data = await res.json();
+
+        const percent = data.percent || 0;
+        bar.style.width = percent + "%";
+
+        if (data.message) {
+          statusEl.textContent = data.message + ` (${percent.toFixed(1)}%)`;
+        } else {
+          statusEl.textContent = `Fetching trades... (${percent.toFixed(1)}%)`;
+        }
+
+        if (!data.running) {
+          clearInterval(fetchStatusTimer);
+          fetchStatusTimer = null;
+
+          [btnFetch, btnAnalyzeTrades].forEach((btn) => {
+            btn.disabled = false;
+          });
+
+          if (data.last_error) {
+            statusEl.textContent = "Error: " + data.last_error;
+          } else {
+            statusEl.textContent = data.message || "Fetch finished.";
+          }
+
+          // Refresh data after the job is done
+          walletData = await loadData();
+          renderTable(walletData);
+
+          // Hide bar after short delay
+          setTimeout(() => {
+            barContainer.style.display = "none";
+          }, 1500);
+        }
+      } catch (e) {
+        console.error("Error polling fetch status", e);
+      }
+    }, 1000);
+  }
 </script>
 </body>
 </html>

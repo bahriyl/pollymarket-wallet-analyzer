@@ -52,6 +52,14 @@ pnl_progress = {
     "last_error": None,
 }
 
+trade_fetch_progress = {
+    "running": False,
+    "total": 0,
+    "done": 0,
+    "message": "",
+    "last_error": None,
+}
+
 app = Flask(__name__)
 
 
@@ -153,6 +161,14 @@ def save_filter_settings(settings: Dict[str, Dict[str, Any]]) -> None:
     normalized = normalize_filter_settings(settings)
     with open(FILTER_SETTINGS_FILE, "w", encoding="utf-8") as f:
         json.dump(normalized, f, ensure_ascii=False, indent=2)
+
+
+def _set_trade_progress(running: bool, done: int = 0, total: int = 0, message: str = "", last_error: str = None):
+    trade_fetch_progress["running"] = running
+    trade_fetch_progress["done"] = done
+    trade_fetch_progress["total"] = total
+    trade_fetch_progress["message"] = message
+    trade_fetch_progress["last_error"] = last_error
 
 
 def load_trade_stats() -> Dict[str, Dict[str, Any]]:
@@ -352,22 +368,53 @@ def update_filter_settings():
 @app.route("/run/fetch-trades", methods=["POST"])
 def run_fetch_trades():
     """
-    1) Фетчимо всі трейди за 24h
-    2) Зберігаємо trades_last24h.json
-    3) Генеруємо wallets_last24h.txt
+    Запускаємо фетч у бекграунді з прогресом.
     """
-    trades = fetch_trades_last_24h(hours=24)
-    with open(TRADES_JSON_FILE, "w", encoding="utf-8") as f:
-        json.dump(trades, f, ensure_ascii=False, indent=2)
+    if trade_fetch_progress["running"]:
+        return jsonify({"status": "error", "message": "Fetch already running."}), 400
 
-    wallets = extract_unique_wallets(trades)
-    with open(WALLETS_FILE, "w", encoding="utf-8") as f:
-        for w in sorted(wallets):
-            f.write(w + "\n")
+    def _progress(done: int, total: int):
+        percent_msg = f"Fetching trades... {done}/{total if total else '?'}"
+        _set_trade_progress(True, done=done, total=total, message=percent_msg, last_error=None)
 
-    msg = f"Fetched {len(trades)} trades and {len(wallets)} wallets."
-    print("[run_fetch_trades]", msg)
-    return jsonify({"status": "ok", "message": msg})
+    def _worker():
+        try:
+            _set_trade_progress(True, done=0, total=0, message="Starting fetch...", last_error=None)
+            trades = fetch_trades_last_24h(hours=24, page_limit=5000, progress_cb=_progress)
+            if not trades:
+                _set_trade_progress(False, done=0, total=trade_fetch_progress.get("total", 0), message="No trades fetched.", last_error="No trades available.")
+                return
+
+            with open(TRADES_JSON_FILE, "w", encoding="utf-8") as f:
+                json.dump(trades, f, ensure_ascii=False, indent=2)
+
+            wallets = extract_unique_wallets(trades)
+            with open(WALLETS_FILE, "w", encoding="utf-8") as f:
+                for w in sorted(wallets):
+                    f.write(w + "\n")
+
+            msg = f"Fetched {len(trades)} trades and {len(wallets)} wallets."
+            print("[run_fetch_trades]", msg)
+            _set_trade_progress(False, done=len(trades), total=len(trades), message=msg, last_error=None)
+        except Exception as exc:
+            _set_trade_progress(False, done=trade_fetch_progress.get("done", 0), total=trade_fetch_progress.get("total", 0), message="Fetch failed.", last_error=str(exc))
+
+    Thread(target=_worker, daemon=True).start()
+    return jsonify({"status": "ok", "message": "Fetch started."})
+
+
+@app.route("/status/fetch-trades", methods=["GET"])
+def status_fetch_trades():
+    total = trade_fetch_progress.get("total") or 0
+    done = trade_fetch_progress.get("done") or 0
+    percent = 0.0
+    if total > 0:
+        percent = min(100.0, (done / total) * 100)
+    data = {
+        **trade_fetch_progress,
+        "percent": percent,
+    }
+    return jsonify(data)
 
 
 @app.route("/run/analyze-trades", methods=["POST"])
@@ -410,8 +457,8 @@ def run_analyze_pnl_route():
     wallets = load_wallets(WALLETS_FILE)
 
     # Limit for testing
-    TEST_LIMIT = int(os.environ.get("PNL_TEST_LIMIT", "5"))
-    wallets = wallets[:TEST_LIMIT]
+    # TEST_LIMIT = int(os.environ.get("PNL_TEST_LIMIT", "5"))
+    # wallets = wallets[:TEST_LIMIT]
 
     if not wallets:
         return jsonify({

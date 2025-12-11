@@ -8,6 +8,8 @@ import requests
 
 from trade_cache import (
     DB_PATH as TRADE_CACHE_DB,
+    count_recent_trades,
+    load_recent_trades_page,
     load_recent_trades,
     newest_cached_timestamp,
     purge_old_trades,
@@ -20,15 +22,34 @@ REMOTE_TRADES_URL = os.environ.get("REMOTE_TRADES_URL", "http://207.154.196.166:
 REMOTE_TRADES_TOKEN = os.environ.get("REMOTE_TRADES_TOKEN")
 
 
-def _fetch_api_page(offset: int, limit: int) -> List[Dict]:
-    params = {"limit": limit, "offset": offset}
-    resp = requests.get(TRADES_URL, params=params, timeout=15)
-    resp.raise_for_status()
-    trades = resp.json()
-    return trades if isinstance(trades, list) else []
+def _remote_trades_count(hours: int) -> Optional[int]:
+    if not REMOTE_TRADES_URL:
+        return None
+    headers = {}
+    if REMOTE_TRADES_TOKEN:
+        headers["Authorization"] = f"Bearer {REMOTE_TRADES_TOKEN}"
+    # try /trades/count or <base>/count
+    if REMOTE_TRADES_URL.rstrip("/").endswith("/trades"):
+        count_url = REMOTE_TRADES_URL.rstrip("/") + "/count"
+    else:
+        count_url = REMOTE_TRADES_URL.rstrip("/") + "/count"
+    try:
+        resp = requests.get(count_url, params={"hours": hours}, headers=headers, timeout=10)
+        resp.raise_for_status()
+        data = resp.json()
+        if isinstance(data, dict) and "count" in data:
+            return int(data["count"])
+    except Exception as exc:
+        print(f"[remote] Failed to fetch count: {exc}")
+    return None
 
 
-def _fetch_remote_trades(hours: int, page_size: int = 5000, max_pages: int = 500) -> Optional[List[Dict]]:
+def _fetch_remote_trades(
+    hours: int,
+    page_size: int = 5000,
+    max_pages: int = 500,
+    progress_cb=None,
+) -> Optional[List[Dict]]:
     """
     If REMOTE_TRADES_URL is set, fetch trades JSON from a remote collector.
     Accepts either a plain list or {"trades": [...]} payloads.
@@ -39,6 +60,10 @@ def _fetch_remote_trades(hours: int, page_size: int = 5000, max_pages: int = 500
     if REMOTE_TRADES_TOKEN:
         headers["Authorization"] = f"Bearer {REMOTE_TRADES_TOKEN}"
     try:
+        total_count = _remote_trades_count(hours)
+        done = 0
+        if progress_cb and total_count:
+            progress_cb(done, total_count)
         all_trades: List[Dict] = []
         page = 0
         while page < max_pages:
@@ -54,10 +79,14 @@ def _fetch_remote_trades(hours: int, page_size: int = 5000, max_pages: int = 500
             else:
                 batch = []
 
-            if not batch:
+            batch_len = len(batch)
+            if not batch_len:
                 break
 
             all_trades.extend(batch)
+            done += batch_len
+            if progress_cb:
+                progress_cb(done, total_count or done)
             if len(batch) < page_size:
                 break
             page += 1
@@ -75,6 +104,7 @@ def fetch_trades_last_24h(
     page_limit: int = DEFAULT_PAGE_LIMIT,
     use_cache: bool = True,
     retention_hours: int = 24,
+    progress_cb=None,
 ) -> List[Dict]:
     """
     Fetch trades for the last `hours` hours.
@@ -87,60 +117,37 @@ def fetch_trades_last_24h(
     """
 
     if use_cache:
-        remote_trades = _fetch_remote_trades(hours)
+        remote_trades = _fetch_remote_trades(hours, page_size=page_limit, progress_cb=progress_cb)
         if remote_trades:
             print(f"Loaded {len(remote_trades)} trades from remote (last {hours}h).")
             return remote_trades
 
-        cached = load_recent_trades(hours=hours, db_path=TRADE_CACHE_DB)
-        if cached:
-            print(f"Loaded {len(cached)} trades from cache (last {hours}h).")
-            return cached
+        total_local = count_recent_trades(hours=hours, db_path=TRADE_CACHE_DB)
+        if total_local > 0:
+            all_trades: List[Dict] = []
+            offset = 0
+            if progress_cb:
+                progress_cb(0, total_local)
+            while offset < total_local:
+                page = load_recent_trades_page(
+                    hours=hours,
+                    limit=page_limit,
+                    offset=offset,
+                    db_path=TRADE_CACHE_DB,
+                )
+                if not page:
+                    break
+                all_trades.extend(page)
+                offset += len(page)
+                if progress_cb:
+                    progress_cb(len(all_trades), total_local)
+                if len(page) < page_limit:
+                    break
+            print(f"Loaded {len(all_trades)} trades from cache (last {hours}h).")
+            return all_trades
 
-    now = int(time.time())
-    start_ts = now - hours * 3600
-
-    all_trades: List[Dict] = []
-    offset = 0
-
-    while True:
-        print(f"[api] Fetching trades: offset={offset}, limit={page_limit}")
-        trades = _fetch_api_page(offset=offset, limit=page_limit)
-        if not trades:
-            print("No more trades returned from API, stopping.")
-            break
-
-        stop_pagination = False
-
-        for t in trades:
-            ts = t.get("timestamp")
-            if ts is None:
-                continue
-
-            if ts >= start_ts:
-                all_trades.append(t)
-            else:
-                # Since list is sorted newest → oldest,
-                # once we hit an older trade we can stop completely.
-                stop_pagination = True
-                break
-
-        if stop_pagination:
-            print("Reached trades older than time window, stopping.")
-            break
-
-        offset += page_limit
-
-    if all_trades:
-        inserted = save_trades_to_cache(
-            all_trades,
-            db_path=TRADE_CACHE_DB,
-            retention_hours=max(hours, retention_hours),
-        )
-        print(f"Seeded cache with {inserted} trades.")
-
-    print(f"Fetched {len(all_trades)} trades from last {hours} hours.")
-    return all_trades
+    print("No trades available from remote or local cache.")
+    return []
 
 
 def collect_latest_trades_once(

@@ -48,6 +48,23 @@ def trades():
     return jsonify(trades)
 
 
+@app.route("/trades/count", methods=["GET"])
+def trades_count():
+    """
+    Return only the count of trades in the window.
+    """
+    hours = _parse_int(request.args.get("hours"), default=24, minimum=1, maximum=72)
+    cutoff = int(time.time()) - hours * 3600
+    with sqlite3.connect(DB_PATH) as conn:
+        conn.execute("PRAGMA read_uncommitted=1;")
+        row = conn.execute(
+            "SELECT COUNT(*) FROM trades WHERE timestamp >= ?",
+            (cutoff,),
+        ).fetchone()
+    count = int(row[0]) if row and row[0] is not None else 0
+    return jsonify({"hours": hours, "count": count})
+
+
 @app.route("/health", methods=["GET"])
 def health():
     return jsonify({"status": "ok"})
