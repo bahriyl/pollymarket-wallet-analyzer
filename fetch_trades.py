@@ -22,6 +22,17 @@ REMOTE_TRADES_URL = os.environ.get("REMOTE_TRADES_URL", "http://207.154.196.166:
 REMOTE_TRADES_TOKEN = os.environ.get("REMOTE_TRADES_TOKEN")
 
 
+def _fetch_api_page(offset: int, limit: int) -> List[Dict]:
+    """
+    Internal helper for the collector: pull a page directly from Polymarket.
+    """
+    params = {"limit": limit, "offset": offset}
+    resp = requests.get(TRADES_URL, params=params, timeout=15)
+    resp.raise_for_status()
+    trades = resp.json()
+    return trades if isinstance(trades, list) else []
+
+
 def _remote_trades_count(hours: int) -> Optional[int]:
     if not REMOTE_TRADES_URL:
         return None
@@ -110,7 +121,7 @@ def fetch_trades_last_24h(
     Fetch trades for the last `hours` hours.
 
     - Tries remote collector (if REMOTE_TRADES_URL is set), then local cache.
-    - Falls back to the API if cache is empty, then seeds the cache.
+    - If nothing is available, returns an empty list (no Polymarket API fallback here).
 
     Pages through results in newest → oldest order and stops as soon
     as it reaches trades older than the requested window.
